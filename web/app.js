@@ -16,17 +16,59 @@ async function api(path='', options={}) {
     let text = 'Не удалось сохранить изменения. Попробуй ещё раз.';
     if (response.status === 422) text = 'Проверь поля: название — 1–200 символов, заметки — до 3000, дата — корректная.';
     if (response.status === 404) text = 'Задача уже удалена. Обнови страницу.';
+    if (response.status === 409 || response.status === 422) {
+      const error = await response.json().catch(() => ({}));
+      if (typeof error.detail === 'string') text = error.detail;
+    }
     throw new Error(text);
   }
   return response.status === 204 ? null : response.json();
 }
-async function load() { tasks = await api(); render(); }
+async function load() { tasks = await api(); render(); refreshDependencies(); }
+function selectedDependencies() {
+  return [...document.querySelectorAll('#dependency-options input:checked')].map(input => Number(input.value));
+}
+function refreshDependencies(selected = selectedDependencies()) {
+  const container = $('#dependency-options');
+  container.replaceChildren();
+  const excluded = new Set(editing === null ? [] : [editing]);
+  // A task cannot depend on any task that already depends on it, directly or indirectly.
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const task of tasks) {
+      if (!excluded.has(task.num) && (task.depends_on || []).some(id => excluded.has(id))) {
+        excluded.add(task.num); changed = true;
+      }
+    }
+  }
+  for (const task of tasks.filter(task => !excluded.has(task.num))) {
+    const label = document.createElement('label'); label.className = 'dependency-option';
+    const input = document.createElement('input'); input.type = 'checkbox'; input.value = task.num;
+    input.checked = selected.includes(task.num);
+    const text = document.createElement('span'); text.textContent = `${task.completed ? '✓ ' : ''}${task.text}`;
+    label.append(input, text); container.append(label);
+  }
+  if (!container.childElementCount) container.textContent = 'Пока нет подходящих задач. Сначала добавь предварительную задачу.';
+}
+function jumpToTask(id) {
+  view = 'all'; $('#search').value = ''; $('#priority-filter').value = ''; $('#status-filter').value = '';
+  document.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === 'all'));
+  render();
+  const card = document.getElementById('task-' + id);
+  if (card) {
+    card.focus({preventScroll: true});
+    card.scrollIntoView({block: 'center', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
+  }
+}
 function resetForm() {
   editing = null; $('#task-form').reset(); $('#form-title').textContent='Новая задача';
   $('#submit').textContent='＋ Добавить задачу'; $('#cancel').hidden=true;
+  refreshDependencies([]);
 }
 function edit(task) {
   editing=task.num;
+  refreshDependencies(task.depends_on || []);
   for(const key of ['text','description','priority','due_date']) $('#'+key).value=task[key] ?? '';
   $('#form-title').textContent='Редактирование'; $('#submit').textContent='Сохранить изменения'; $('#cancel').hidden=false;
   $('#text').focus(); $('#task-form').scrollIntoView({behavior:'smooth',block:'center'});
@@ -63,6 +105,7 @@ function render() {
   }
   for(const task of filtered) {
     const node=$('#task-template').content.firstElementChild.cloneNode(true);
+    node.id = 'task-' + task.num; node.tabIndex = -1;
     node.classList.toggle('completed',task.completed);
     node.querySelector('h3').textContent=task.text;
     node.querySelector('.description').textContent=task.description;
@@ -71,13 +114,38 @@ function render() {
     due.textContent=task.completed ? '✓ Выполнена' : task.due_date ? '◷ '+formatDate(task.due_date) : 'Без срока';
     if(!task.completed && task.due_date && task.due_date<day){ due.classList.add('overdue'); due.textContent+=' · Просрочена'; }
     const check=node.querySelector('.check'); check.checked=task.completed;
+    const prerequisites = (task.depends_on || []).map(id => tasks.find(t => t.num === id)).filter(Boolean);
+    const waiting = prerequisites.filter(t => !t.completed);
+    const dependents = tasks.filter(t => (t.depends_on || []).includes(task.num));
+    if (prerequisites.length || dependents.length) {
+      const links = document.createElement('div'); links.className = 'task-links';
+      for (const [caption, related] of [['Сначала: ', prerequisites], ['Затем: ', dependents]]) {
+        if (!related.length) continue;
+        const row = document.createElement('div'); row.append(document.createTextNode(caption));
+        for (const relatedTask of related) {
+          const button = document.createElement('button'); button.type = 'button'; button.className = 'task-link';
+          button.textContent = (relatedTask.completed ? '✓ ' : '') + relatedTask.text;
+          button.addEventListener('click', () => jumpToTask(relatedTask.num)); row.append(button);
+        }
+        links.append(row);
+      }
+      if (waiting.length) {
+        const hint = document.createElement('p'); hint.className = 'dependency-waiting'; hint.id = 'waiting-' + task.num;
+        hint.textContent = 'Ожидает предварительные задачи: ' + waiting.length;
+        links.append(hint); check.setAttribute('aria-describedby', hint.id);
+      }
+      node.querySelector('.task-content').append(links);
+    }
+    check.disabled = !task.completed && waiting.length > 0;
+    node.classList.toggle('blocked', check.disabled);
     check.setAttribute('aria-label',(task.completed?'Вернуть в работу: ':'Выполнить: ')+task.text);
     check.addEventListener('change',()=>{ if(busy){check.checked=task.completed;return;} mutate(()=>api('/'+task.num,{method:'PATCH',body:JSON.stringify({completed:check.checked})}),'Статус обновлён'); });
     node.querySelector('.edit').setAttribute('aria-label','Редактировать: '+task.text);
     node.querySelector('.edit').addEventListener('click',()=>{if(!busy)edit(task);});
     node.querySelector('.delete').setAttribute('aria-label','Удалить: '+task.text);
     node.querySelector('.delete').addEventListener('click',()=>{
-      if(!busy && confirm('Удалить задачу «'+task.text+'»?')) mutate(async()=>{await api('/'+task.num,{method:'DELETE'});if(editing===task.num)resetForm();},'Задача удалена');
+      const note = dependents.length ? ' Связи с зависимыми задачами будут сняты; сами задачи останутся.' : '';
+      if(!busy && confirm('Удалить задачу «'+task.text+'»?' + note)) mutate(async()=>{await api('/'+task.num,{method:'DELETE'});if(editing===task.num)resetForm();},'Задача удалена');
     });
     list.append(node);
   }
@@ -86,7 +154,7 @@ $('#task-form').addEventListener('submit',event=>{
   event.preventDefault(); if(busy)return;
   const text=$('#text').value.trim();
   if(!text){message('Напиши название задачи — одних пробелов недостаточно.');$('#text').focus();return;}
-  const data={text,description:$('#description').value.trim(),priority:$('#priority').value,due_date:$('#due_date').value||null};
+  const data={text,description:$('#description').value.trim(),priority:$('#priority').value,due_date:$('#due_date').value||null,depends_on:selectedDependencies()};
   const id=editing;
   mutate(async()=>{
     await api(id===null?'':'/'+id,{method:id===null?'POST':'PATCH',body:JSON.stringify(data)});

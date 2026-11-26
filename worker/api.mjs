@@ -76,7 +76,7 @@ function validateCredentials(data) {
 }
 
 function validateTask(data, partial = false) {
-    const allowed = ['text', 'description', 'priority', 'due_date', ...(partial ? ['completed'] : [])];
+    const allowed = ['text', 'description', 'priority', 'due_date', 'depends_on', ...(partial ? ['completed'] : [])];
     if (!Object.keys(data).length || Object.keys(data).some(k => !allowed.includes(k))) fail(422, 'Некорректные поля задачи.');
     const value = partial ? {...data} : {description: '', priority: 'medium', due_date: null, ...data};
     if (!partial || 'text' in value) {
@@ -86,16 +86,24 @@ function validateTask(data, partial = false) {
     if ('description' in value && (typeof value.description !== 'string' || [...value.description].length > 3000)) fail(422, 'Заметки: до 3000 символов.');
     if ('priority' in value && !['low', 'medium', 'high'].includes(value.priority)) fail(422, 'Выбери срочность.');
     if ('completed' in value && typeof value.completed !== 'boolean') fail(422, 'Некорректный статус.');
+    if ('depends_on' in value && (!Array.isArray(value.depends_on) || value.depends_on.length > 50
+        || value.depends_on.some(id => !Number.isSafeInteger(id) || id < 1)
+        || new Set(value.depends_on).size !== value.depends_on.length)) fail(422, 'Выбери до 50 разных предварительных задач.');
     if (value.due_date != null && (typeof value.due_date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value.due_date)
         || value.due_date.startsWith('0000') || !Number.isFinite(Date.parse(value.due_date))
         || new Date(value.due_date).toISOString().slice(0, 10) !== value.due_date)) fail(422, 'Укажи корректную дату.');
     return value;
 }
 
-function publicTask(row) {
+function publicTask(row, depends_on = []) {
     if (!row) fail(404, 'Задача не найдена.');
     const {user_id, ...task} = row;
-    return {...task, completed: Boolean(task.completed)};
+    return {...task, completed: Boolean(task.completed), depends_on};
+}
+
+async function dependencies(db, userId) {
+    return (await db.prepare(`SELECT d.task_id, d.prerequisite_id FROM task_dependencies d
+        JOIN tasks t ON t.num = d.task_id WHERE t.user_id = ? ORDER BY d.prerequisite_id`).bind(userId).all()).results;
 }
 
 export async function handleAPI(request, env) {
@@ -159,29 +167,49 @@ export async function handleAPI(request, env) {
                 const rows = await db.prepare(`SELECT * FROM tasks WHERE user_id = ? ORDER BY completed,
                     CASE priority WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END,
                     due_date IS NULL, due_date, num DESC`).bind(user.id).all();
-                return json(rows.results.map(publicTask));
+                const links = await dependencies(db, user.id);
+                return json(rows.results.map(row => publicTask(row, links.filter(d => d.task_id === row.num).map(d => d.prerequisite_id))));
             }
             if (method === 'POST') {
                 const data = validateTask(await body(request));
                 const now = new Date().toISOString();
-                const row = await db.prepare(`INSERT INTO tasks (user_id, text, description, priority, due_date, created_at, updated_at)
+                const results = await db.batch([db.prepare(`INSERT INTO tasks (user_id, text, description, priority, due_date, created_at, updated_at)
                     VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *`)
-                    .bind(user.id, data.text, data.description, data.priority, data.due_date, now, now).first();
-                return json(publicTask(row), 201);
+                    .bind(user.id, data.text, data.description, data.priority, data.due_date, now, now),
+                    // WITHOUT ROWID preserves last_insert_rowid() for every edge in this statement.
+                    db.prepare('INSERT INTO task_dependencies (task_id, prerequisite_id) SELECT last_insert_rowid(), value FROM json_each(?)')
+                        .bind(JSON.stringify(data.depends_on || []))]);
+                return json(publicTask(results[0].results[0], data.depends_on || []), 201);
             }
             fail(405, 'Метод не поддерживается.');
         }
         const match = url.pathname.match(/^\/api\/v1\/tasks\/([1-9]\d*)$/);
         if (!match || !Number.isSafeInteger(Number(match[1]))) fail(404, 'Задача не найдена.');
         const id = Number(match[1]);
-        if (method === 'GET') return json(publicTask(await db.prepare('SELECT * FROM tasks WHERE num = ? AND user_id = ?').bind(id, user.id).first()));
+        if (method === 'GET') {
+            const row = await db.prepare('SELECT * FROM tasks WHERE num = ? AND user_id = ?').bind(id, user.id).first();
+            if (!row) fail(404, 'Задача не найдена.');
+            const links = await dependencies(db, user.id);
+            return json(publicTask(row, links.filter(d => d.task_id === id).map(d => d.prerequisite_id)));
+        }
         if (method === 'PATCH') {
             const data = validateTask(await body(request), true);
+            if (!await db.prepare('SELECT num FROM tasks WHERE num = ? AND user_id = ?').bind(id, user.id).first()) fail(404, 'Задача не найдена.');
+            const statements = [];
+            const replacement = data.depends_on;
+            delete data.depends_on;
+            if (data.completed === false) statements.push(db.prepare('UPDATE tasks SET completed = 0 WHERE num = ? AND user_id = ?').bind(id, user.id));
+            if (replacement !== undefined) {
+                statements.push(db.prepare('DELETE FROM task_dependencies WHERE task_id = ?').bind(id));
+                statements.push(db.prepare('INSERT INTO task_dependencies (task_id, prerequisite_id) SELECT ?, value FROM json_each(?)').bind(id, JSON.stringify(replacement)));
+            }
             data.updated_at = new Date().toISOString();
             const entries = Object.entries(data).map(([key, value]) => [key, typeof value === 'boolean' ? Number(value) : value]);
-            const row = await db.prepare(`UPDATE tasks SET ${entries.map(([key]) => key + ' = ?').join(', ')} WHERE num = ? AND user_id = ? RETURNING *`)
-                .bind(...entries.map(([, value]) => value), id, user.id).first();
-            return json(publicTask(row));
+            statements.push(db.prepare(`UPDATE tasks SET ${entries.map(([key]) => key + ' = ?').join(', ')} WHERE num = ? AND user_id = ? RETURNING *`)
+                .bind(...entries.map(([, value]) => value), id, user.id));
+            const results = await db.batch(statements);
+            const links = await dependencies(db, user.id);
+            return json(publicTask(results.at(-1).results[0], links.filter(d => d.task_id === id).map(d => d.prerequisite_id)));
         }
         if (method === 'DELETE') {
             const result = await db.prepare('DELETE FROM tasks WHERE num = ? AND user_id = ?').bind(id, user.id).run();
@@ -190,6 +218,15 @@ export async function handleAPI(request, env) {
         }
         fail(405, 'Метод не поддерживается.');
     } catch (error) {
+        const dependencyErrors = {
+            dependency_invalid: 'Можно связывать только разные задачи своего аккаунта.',
+            dependency_cycle: 'Эта связь создаст круг: задачи не могут зависеть друг от друга по цепочке.',
+            dependency_blocked: 'Сначала выполни все предварительные задачи.',
+            dependency_reopen: 'Сначала верни в работу выполненные задачи, которые зависят от этой.',
+        };
+        for (const [key, detail] of Object.entries(dependencyErrors)) {
+            if (String(error.message).includes(key)) return json({detail}, 409);
+        }
         return json({detail: error.status ? error.message : 'Сервис временно недоступен. Попробуй позже.'}, error.status || 503);
     }
 }

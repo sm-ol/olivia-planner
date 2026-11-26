@@ -1,5 +1,87 @@
 @charset "UTF-8";
 
+.dependency-field {
+    min-width: 0;
+    margin: 22px 0 0;
+    padding: 12px;
+    border: 1px solid #efdee6;
+    border-radius: 10px;
+}
+
+.dependency-field legend {
+    padding: 0 5px;
+    font-size: 12px;
+}
+
+.dependency-help,
+#dependency-options {
+    font-size: 12px;
+    line-height: 1.6;
+    color: #806573;
+}
+
+.dependency-help {
+    margin: 0 0 10px;
+}
+
+#dependency-options {
+    max-height: 200px;
+    overflow-y: auto;
+}
+
+label.dependency-option {
+    display: flex;
+    gap: 9px;
+    align-items: flex-start;
+    margin: 0;
+    padding: 9px 0;
+    cursor: pointer;
+}
+
+.dependency-option input {
+    flex: 0 0 18px;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    margin: 1px 0 0;
+    accent-color: #b53669;
+}
+
+.dependency-option span {
+    overflow-wrap: anywhere;
+}
+
+.task-links {
+    margin-top: 12px;
+    font-size: 12px;
+    color: #806573;
+    line-height: 1.8;
+}
+
+button.task-link {
+    font-size: 11px;
+    padding: 4px 8px;
+    margin: 3px;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    text-align: left;
+    background: #fff2f7;
+}
+
+.dependency-waiting {
+    color: #9c2857;
+    margin: 7px 0 0;
+}
+
+.task.blocked {
+    border-style: dashed;
+}
+
+.task:focus {
+    outline: 2px solid #bc5284;
+    outline-offset: 3px;
+}
+
 #delete-account-dialog {
     width: min(460px, calc(100% - 32px));
     max-height: calc(100dvh - 40px);

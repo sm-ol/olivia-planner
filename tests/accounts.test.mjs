@@ -8,13 +8,18 @@ function database() {
     const sql = new DatabaseSync(':memory:');
     sql.exec('PRAGMA foreign_keys=ON');
     sql.exec(readFileSync(new URL('../drizzle/0000_accounts.sql', import.meta.url), 'utf8'));
+    sql.exec(readFileSync(new URL('../drizzle/0001_task_dependencies.sql', import.meta.url), 'utf8'));
     const db = {prepare(query) {
         let values = [];
         return {
             bind(...args) { values = args; return this; },
             async first() { return sql.prepare(query).get(...values) || null; },
             async all() { return {results: sql.prepare(query).all(...values)}; },
-            async run() { return {meta: sql.prepare(query).run(...values)}; },
+            async run() {
+                const statement = sql.prepare(query);
+                if (statement.columns().length) return {results: statement.all(...values), meta: {changes: 0}};
+                return {meta: statement.run(...values)};
+            },
         };
     }, async batch(statements) {
         sql.exec('BEGIN');
@@ -38,6 +43,70 @@ function client(db, ip = '127.0.0.1') {
     };
 }
 const credentials = {username: 'alice', password: 'A long secure phrase 123'};
+
+test('dependencies: chains, multiple prerequisites, blocked completion, cycles and atomic rollback', async () => {
+    const {db, sql} = database();
+    const c = client(db);
+    await c.call('/api/auth/register', 'POST', credentials);
+    const create = async data => {
+        const response = await c.call('/api/v1/tasks', 'POST', data);
+        assert.equal(response.status, 201, await response.clone().text());
+        return response.json();
+    };
+    const patch = (task, data) => c.call('/api/v1/tasks/' + task.num, 'PATCH', data);
+    const a = await create({text: 'A'});
+    const b = await create({text: 'B', depends_on: [a.num]});
+    const z = await create({text: 'Independent'});
+    const d = await create({text: 'D', depends_on: [b.num, z.num]});
+    assert.deepEqual(d.depends_on, [b.num, z.num]);
+    const get = async task => (await c.call('/api/v1/tasks/' + task.num)).json();
+    assert.deepEqual((await get(d)).depends_on, [b.num, z.num]);
+    assert.equal((await patch(d, {completed: true})).status, 409);
+    assert.equal((await patch(b, {completed: true})).status, 409);
+    assert.equal((await patch(a, {depends_on: [a.num]})).status, 409);
+    assert.equal((await patch(a, {depends_on: [b.num]})).status, 409);
+    assert.equal((await patch(a, {depends_on: [d.num]})).status, 409);
+    assert.deepEqual((await get(a)).depends_on, []);
+    assert.equal((await patch(b, {text: 'Should roll back', depends_on: [d.num]})).status, 409);
+    assert.equal((await get(b)).text, 'B');
+    assert.deepEqual((await get(b)).depends_on, [a.num]);
+    assert.equal((await patch(a, {completed: true})).status, 200);
+    assert.equal((await patch(b, {completed: true})).status, 200);
+    assert.equal((await patch(d, {completed: true})).status, 409);
+    assert.equal((await patch(z, {completed: true})).status, 200);
+    assert.equal((await patch(d, {completed: true})).status, 200);
+    assert.equal((await patch(a, {completed: false})).status, 409);
+    assert.equal((await patch(d, {completed: false})).status, 200);
+    assert.equal((await patch(b, {completed: false})).status, 200);
+    assert.equal((await patch(a, {completed: false})).status, 200);
+    assert.equal((await patch(b, {depends_on: [], completed: true})).status, 200);
+    assert.equal((await patch(b, {depends_on: [a.num]})).status, 409);
+    assert.equal((await patch(b, {depends_on: [a.num], completed: false})).status, 200);
+    assert.equal((await c.call('/api/v1/tasks/' + a.num, 'DELETE')).status, 204);
+    assert.deepEqual((await get(b)).depends_on, []);
+    assert.equal((await patch(b, {completed: true})).status, 200);
+    sql.close();
+});
+
+test('dependency validation, ownership, missing tasks and creation rollback', async () => {
+    const {db, sql} = database();
+    const a = client(db), b = client(db, '127.0.0.2');
+    await a.call('/api/auth/register', 'POST', credentials);
+    await b.call('/api/auth/register', 'POST', {...credentials, username: 'bob'});
+    const foreign = await (await b.call('/api/v1/tasks', 'POST', {text: 'Private'})).json();
+    for (const value of [null, {}, '1', [1, 1], ['1'], [0], [-1], [1.5], [true], Array.from({length: 51}, (_, i) => i + 1)]) {
+        assert.equal((await a.call('/api/v1/tasks', 'POST', {text: 'Bad', depends_on: value})).status, 422);
+    }
+    for (const ids of [[foreign.num], [9999]]) {
+        assert.equal((await a.call('/api/v1/tasks', 'POST', {text: 'Should not exist', depends_on: ids})).status, 409);
+        assert.deepEqual(await (await a.call('/api/v1/tasks')).json(), []);
+    }
+    const own = await (await a.call('/api/v1/tasks', 'POST', {text: 'Own'})).json();
+    assert.equal((await b.call('/api/v1/tasks/' + own.num, 'PATCH', {depends_on: [foreign.num]})).status, 404);
+    assert.equal((await a.call('/api/v1/tasks/' + own.num, 'PATCH', {depends_on: [foreign.num]})).status, 409);
+    assert.deepEqual((await (await b.call('/api/v1/tasks')).json())[0].depends_on, []);
+    sql.close();
+});
 
 test('account deletion requires password and confirmation, cascades tasks and all sessions, preserves other users', async () => {
     const {db, sql} = database();

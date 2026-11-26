@@ -239,6 +239,11 @@
                     </small>
                 </label>
                 <input id="due_date" name="due_date" type="date" min="0001-01-01" max="9999-12-31">
+                <fieldset class="dependency-field">
+                    <legend>Сначала выполнить</legend>
+                    <p class="dependency-help">Выбери задачи, которые нужно завершить до этой. Можно выбрать несколько.</p>
+                    <div id="dependency-options"></div>
+                </fieldset>
                 <button id="submit" class="primary" type="submit">
                     ＋ Добавить задачу
                 </button>

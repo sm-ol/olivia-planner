@@ -102,6 +102,12 @@ for(const selector of ['#search','#priority-filter','#status-filter']) $(selecto
 document.querySelectorAll('[data-view]').forEach(button=>button.addEventListener('click',()=>{
   view=button.dataset.view; $('#status-filter').value='';
   document.querySelectorAll('[data-view]').forEach(b=>{b.classList.toggle('active',b===button);b.setAttribute('aria-pressed',String(b===button));}); render();
+  if (window.matchMedia('(max-width: 900px)').matches) {
+    $('.tasks').scrollIntoView({
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+      block: 'start',
+    });
+  }
 }));
 async function initialize() {
   try {

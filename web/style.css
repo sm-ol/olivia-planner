@@ -1,5 +1,9 @@
 @charset "UTF-8";
 
+.tasks {
+    scroll-margin-top: 20px;
+}
+
 .auth-screen {
     min-height: 100vh;
     display: grid;

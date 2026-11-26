@@ -124,6 +124,7 @@ body {
     min-height: 100vh;
     background: radial-gradient(ellipse at top right,#f6cee1 0,transparent 55%),linear-gradient(135deg,#fff9fb,#fcebf3);
     background-attachment: fixed;
+    background-repeat: no-repeat;
 }
 
 button,input,select,textarea {
@@ -139,12 +140,12 @@ button {
     transition: background-color 180ms ease,color 180ms ease,border-color 180ms ease,box-shadow 180ms ease;
 }
 
-button: disabled {
+button:disabled {
     opacity: .55;
     cursor: wait;
 }
 
-button: focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible {
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible {
     outline: 3px solid #bc5284;
     outline-offset: 3px;
 }
@@ -157,7 +158,7 @@ button {
     padding: 10px 14px;
 }
 
-button: hover {
+button:hover {
     background: #f9eaf1;
 }
 
@@ -165,11 +166,12 @@ button: hover {
     max-width: 1600px;
     margin: auto;
     display: grid;
-    grid-template-columns: 240px 1fr;
+    grid-template-columns: 240px minmax(0, 1fr);
     min-height: 100vh;
 }
 
 aside {
+    min-width: 0;
     padding: 38px 24px;
     background: #f8eaf0;
     border-right: 1px solid var(--line);
@@ -330,15 +332,15 @@ progress {
     accent-color: var(--pink);
 }
 
-progress: :-webkit-progress-bar {
+progress::-webkit-progress-bar {
     background: #f7e7ee;
 }
 
-progress: :-webkit-progress-value {
+progress::-webkit-progress-value {
     background: #c3628b;
 }
 
-progress: :-moz-progress-bar {
+progress::-moz-progress-bar {
     background: #c3628b;
 }
 
@@ -544,7 +546,7 @@ textarea {
     resize: vertical;
 }
 
-input: :placeholder,textarea::placeholder {
+input::placeholder,textarea::placeholder {
     color: #9a8490;
 }
 
@@ -632,7 +634,7 @@ input[type=checkbox] {
 
 @media(max-width:1150px) {
     .shell {
-        grid-template-columns: 190px 1fr;
+        grid-template-columns: 190px minmax(0, 1fr);
     }
     aside {
         padding: 30px 15px;
@@ -663,7 +665,7 @@ input[type=checkbox] {
 
 @media(max-width:900px) {
     .shell {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
     }
     aside {
         padding: 18px 24px;
@@ -713,7 +715,7 @@ input[type=checkbox] {
         font-size: 29px;
     }
     .stats {
-        grid-template-columns: repeat(3,1fr);
+        grid-template-columns: repeat(3, minmax(0, 1fr));
     }
     .stats .progress-card {
         grid-column: 1/-1;
@@ -747,7 +749,7 @@ input[type=checkbox] {
     }
 }
 
-button: hover:not(:disabled) {
+button:hover:not(:disabled) {
     background-color: #f1c1d7;
     color: #762145;
     border-color: #d989ad;
@@ -775,7 +777,7 @@ button: hover:not(:disabled) {
     box-shadow: 0 5px 16px #a12c5a30;
 }
 
-button: active:not(:disabled) {
+button:active:not(:disabled) {
     box-shadow: none;
 }
 
@@ -790,5 +792,29 @@ noscript {
 @media(prefers-reduced-motion:reduce) {
     button {
         transition: none;
+    }
+}
+
+/* A page-sized, scrolling background avoids fixed-background seams on mobile. */
+@media (max-width: 900px), (hover: none) and (pointer: coarse) {
+    body {
+        background: linear-gradient(90deg, #fff9fb 0%, #fcebf3 55%, #f9dce9 100%);
+        background-attachment: scroll;
+        background-repeat: no-repeat;
+        background-size: 100% 100%;
+    }
+
+    .shell,
+    .stats > div,
+    .filters > label {
+        min-width: 0;
+    }
+
+    nav {
+        max-width: 100%;
+    }
+
+    .nav {
+        flex-shrink: 0;
     }
 }

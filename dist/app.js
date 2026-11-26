@@ -1,0 +1,122 @@
+'use strict';
+const $ = (selector) => document.querySelector(selector);
+const labels = {low:'Не срочно', medium:'Средняя срочность', high:'Очень срочно'};
+const titles = {all:'Все задачи', today:'На сегодня', upcoming:'Предстоящие', overdue:'Просроченные', done:'Выполненные'};
+let tasks = [], view = 'all', editing = null, busy = false;
+let browserStorage = null;
+const localDay = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
+const formatDate = (value) => new Intl.DateTimeFormat('ru',{day:'numeric',month:'short',year:'numeric'}).format(new Date(`${value}T12:00:00`));
+$('#today').textContent = new Intl.DateTimeFormat('ru',{day:'numeric',month:'long',weekday:'long'}).format(new Date());
+function message(text) { $('#message').textContent = text; $('#message').hidden = !text; }
+async function api(path='', options={}) {
+  if (browserStorage) return browserStorage.request(path, options);
+  const response = await fetch('/api/v1/tasks'+path, {...options, headers:{'Content-Type':'application/json'}});
+  if (!response.ok) {
+    let text = 'Не удалось сохранить изменения. Попробуй ещё раз.';
+    if (response.status === 422) text = 'Проверь поля: название — 1–200 символов, заметки — до 3000, дата — корректная.';
+    if (response.status === 404) text = 'Задача уже удалена. Обнови страницу.';
+    throw new Error(text);
+  }
+  return response.status === 204 ? null : response.json();
+}
+async function load() { tasks = await api(); render(); }
+function resetForm() {
+  editing = null; $('#task-form').reset(); $('#form-title').textContent='Новая задача';
+  $('#submit').textContent='＋ Добавить задачу'; $('#cancel').hidden=true;
+}
+function edit(task) {
+  editing=task.num;
+  for(const key of ['text','description','priority','due_date']) $('#'+key).value=task[key] ?? '';
+  $('#form-title').textContent='Редактирование'; $('#submit').textContent='Сохранить изменения'; $('#cancel').hidden=false;
+  $('#text').focus(); $('#task-form').scrollIntoView({behavior:'smooth',block:'center'});
+}
+async function mutate(action, success) {
+  if(busy) return;
+  busy=true; $('#submit').disabled=true; message('');
+  try { await action(); await load(); message(success); }
+  catch(error) { message(error.message || 'Нет связи с сервером. Попробуй ещё раз.'); render(); }
+  finally { busy=false; $('#submit').disabled=false; }
+}
+function render() {
+  const done=tasks.filter(t=>t.completed).length, percent=tasks.length ? Math.round(done/tasks.length*100) : 0;
+  $('#total').textContent=tasks.length; $('#pending').textContent=tasks.length-done; $('#done').textContent=done;
+  $('#percent').textContent=percent+'%'; $('#progress').value=percent; $('#progress').textContent=percent+'%';
+  const day=localDay(), q=$('#search').value.trim().toLocaleLowerCase('ru'), priority=$('#priority-filter').value, status=$('#status-filter').value;
+  const filtered=tasks.filter(t=>{
+    if(priority && t.priority!==priority) return false;
+    if(status==='done' && !t.completed || status==='pending' && t.completed) return false;
+    if(q && !(t.text+' '+t.description).toLocaleLowerCase('ru').includes(q)) return false;
+    if(view==='done') return t.completed;
+    if(view==='today') return t.due_date===day && !t.completed;
+    if(view==='upcoming') return t.due_date>day && !t.completed;
+    if(view==='overdue') return t.due_date && t.due_date<day && !t.completed;
+    return true;
+  });
+  $('#list-title').textContent=titles[view]; $('#count').textContent=filtered.length;
+  const list=$('#task-list'); list.replaceChildren();
+  if(!filtered.length) {
+    const empty=document.createElement('div'); empty.className='empty';
+    const icon=document.createElement('strong'); icon.textContent='✿'; empty.append(icon);
+    empty.append(document.createTextNode(tasks.length ? 'Здесь пока нет задач. Измени фильтры или добавь новый план.' : 'Здесь начнутся твои планы. Добавь первую задачу — и сделай шаг к важному.'));
+    list.append(empty);
+  }
+  for(const task of filtered) {
+    const node=$('#task-template').content.firstElementChild.cloneNode(true);
+    node.classList.toggle('completed',task.completed);
+    node.querySelector('h3').textContent=task.text;
+    node.querySelector('.description').textContent=task.description;
+    const badge=node.querySelector('.badge'); badge.textContent=labels[task.priority]; badge.classList.add(task.priority);
+    const due=node.querySelector('.due');
+    due.textContent=task.completed ? '✓ Выполнена' : task.due_date ? '◷ '+formatDate(task.due_date) : 'Без срока';
+    if(!task.completed && task.due_date && task.due_date<day){ due.classList.add('overdue'); due.textContent+=' · Просрочена'; }
+    const check=node.querySelector('.check'); check.checked=task.completed;
+    check.setAttribute('aria-label',(task.completed?'Вернуть в работу: ':'Выполнить: ')+task.text);
+    check.addEventListener('change',()=>{ if(busy){check.checked=task.completed;return;} mutate(()=>api('/'+task.num,{method:'PATCH',body:JSON.stringify({completed:check.checked})}),'Статус обновлён'); });
+    node.querySelector('.edit').setAttribute('aria-label','Редактировать: '+task.text);
+    node.querySelector('.edit').addEventListener('click',()=>{if(!busy)edit(task);});
+    node.querySelector('.delete').setAttribute('aria-label','Удалить: '+task.text);
+    node.querySelector('.delete').addEventListener('click',()=>{
+      if(!busy && confirm('Удалить задачу «'+task.text+'»?')) mutate(async()=>{await api('/'+task.num,{method:'DELETE'});if(editing===task.num)resetForm();},'Задача удалена');
+    });
+    list.append(node);
+  }
+}
+$('#task-form').addEventListener('submit',event=>{
+  event.preventDefault(); if(busy)return;
+  const text=$('#text').value.trim();
+  if(!text){message('Напиши название задачи — одних пробелов недостаточно.');$('#text').focus();return;}
+  const data={text,description:$('#description').value.trim(),priority:$('#priority').value,due_date:$('#due_date').value||null};
+  const id=editing;
+  mutate(async()=>{await api(id===null?'':'/'+id,{method:id===null?'POST':'PATCH',body:JSON.stringify(data)});resetForm();},id===null?'Задача добавлена. Всё получится!':'Изменения сохранены');
+});
+$('#cancel').addEventListener('click',()=>{if(!busy)resetForm();});
+for(const selector of ['#search','#priority-filter','#status-filter']) $(selector).addEventListener('input',render);
+document.querySelectorAll('[data-view]').forEach(button=>button.addEventListener('click',()=>{
+  view=button.dataset.view; $('#status-filter').value='';
+  document.querySelectorAll('[data-view]').forEach(b=>{b.classList.toggle('active',b===button);b.setAttribute('aria-pressed',String(b===button));}); render();
+}));
+async function initialize() {
+  busy = true;
+  $('#submit').disabled = true;
+  try {
+    let local = location.protocol === 'file:' || document.documentElement.dataset.storage === 'browser';
+    if (!local) {
+      const response = await fetch('/api/v1/tasks');
+      local = [404, 405].includes(response.status)
+        || (response.ok && response.headers.get('content-type')?.includes('text/html'));
+      if (!local && !response.ok) throw new Error('Не удалось загрузить задачи. Обнови страницу.');
+    }
+    if (local) browserStorage = new OliviaStorage(localStorage);
+    await load();
+  } catch (error) {
+    message(error.message || 'Не удалось загрузить задачи. Обнови страницу.');
+    $('#task-list').textContent = 'Задачи пока недоступны.';
+  } finally {
+    busy = false;
+    $('#submit').disabled = false;
+  }
+}
+window.addEventListener('storage', event => {
+  if (browserStorage && event.key === browserStorage.key) load().catch(error => message(error.message));
+});
+initialize();

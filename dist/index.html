@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="ru" data-storage="browser">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>
+            ОЛивия — личный планер
+        </title>
+        <link rel="stylesheet" href="style.css">
+        <script src="storage.js" defer></script>
+        <script src="app.js" defer>
+        </script>
+    </head>
+    <body>
+        <noscript>
+            Для работы планера включите JavaScript в браузере.
+        </noscript>
+        <div class="shell">
+            <aside>
+                <a class="brand" href="./">
+                    ✿
+                    <span>
+                        ОЛивия
+                        <small>
+                            ЛИЧНЫЙ ПЛАНЕР
+                        </small>
+                    </span>
+                </a>
+                <div class="aside-note">
+                    Маленькие шаги.
+                    <br>
+                    Большие перемены.
+                </div>
+                <nav aria-label="Разделы планера">
+                    <button class="nav active" data-view="all">
+                        ▤ Все задачи
+                    </button>
+                    <button class="nav" data-view="today">
+                        ☀ На сегодня
+                    </button>
+                    <button class="nav" data-view="upcoming">
+                        ◷ Предстоящие
+                    </button>
+                    <button class="nav" data-view="overdue">
+                        ◴ Просроченные
+                    </button>
+                    <button class="nav" data-view="done">
+                        ✓ Выполненные
+                    </button>
+                </nav>
+            </aside>
+            <main>
+                <header>
+                    <time id="today">
+                    </time>
+                </header>
+                <section class="welcome">
+                    <div>
+                        <h1>
+                        Пусть всё сложится
+                        <span>
+                            по твоему плану.
+                        </span>
+                    </h1>
+                    <p>
+                        Запиши важное, выбери главное и двигайся в своём темпе.
+                    </p>
+                </div>
+                <div class="flower" aria-hidden="true">
+                    ✿
+                </div>
+            </section>
+            <section class="stats" aria-label="Статистика">
+                <div>
+                    <span>
+                        Всего задач
+                    </span>
+                    <strong id="total">
+                        0
+                    </strong>
+                </div>
+                <div>
+                    <span>
+                        В процессе
+                    </span>
+                    <strong id="pending">
+                        0
+                    </strong>
+                </div>
+                <div>
+                    <span>
+                        Выполнено
+                    </span>
+                    <strong id="done">
+                        0
+                    </strong>
+                </div>
+                <div class="progress-card">
+                    <span>
+                        Твой прогресс
+                        <b id="percent">
+                            0%
+                        </b>
+                    </span>
+                    <progress id="progress" max="100" value="0">
+                        0%
+                    </progress>
+                    <small>
+                        Каждая галочка — маленькая победа
+                    </small>
+                </div>
+            </section>
+            <div id="message" role="status" aria-live="polite" hidden>
+            </div>
+            <div class="workspace">
+                <section class="tasks">
+                    <div class="section-title">
+                        <h2 id="list-title">
+                        Все задачи
+                    </h2>
+                    <span id="count" class="count">
+                        0
+                    </span>
+                </div>
+                <div class="filters">
+                    <label class="search">
+                        <span class="sr-only">
+                            Поиск задач
+                        </span>
+                        <input id="search" type="search" maxlength="200" placeholder="Поиск по твоим планам…">
+                    </label>
+                    <label>
+                        <span class="sr-only">
+                            Фильтр срочности
+                        </span>
+                        <select id="priority-filter">
+                            <option value="">
+                                Любая срочность
+                            </option>
+                            <option value="high">Очень срочно
+                            </option>
+                            <option value="medium">Средняя срочность
+                            </option>
+                            <option value="low">Не срочно
+                            </option>
+                        </select>
+                    </label>
+                    <label>
+                        <span class="sr-only">
+                            Фильтр статуса
+                        </span>
+                        <select id="status-filter">
+                            <option value="">
+                                Все статусы
+                            </option>
+                            <option value="pending">
+                                Не выполнены
+                            </option>
+                            <option value="done">
+                                Выполнены
+                            </option>
+                        </select>
+                    </label>
+                </div>
+                <div id="task-list" aria-live="polite">
+                    <p>
+                        Загружаем твои планы…
+                    </p>
+                </div>
+            </section>
+            <section class="composer">
+                <div class="section-title">
+                    <h2 id="form-title">
+                    Новая задача
+                </h2>
+                <span aria-hidden="true">
+                    ＋
+                </span>
+            </div>
+            <p class="muted">
+                Любой большой план начинается с записи.
+            </p>
+            <form id="task-form">
+                <label for="text">
+                    Что нужно сделать?
+                    <span>
+                        *
+                    </span>
+                </label>
+                <input id="text" name="text" required maxlength="200" placeholder="Например, закончить проект">
+                <label for="description">
+                    Заметки
+                    <small>
+                        необязательно
+                    </small>
+                </label>
+                <textarea id="description" name="description" maxlength="3000" rows="4" placeholder="Детали, идеи и всё, что важно…"></textarea>
+                <label for="priority">
+                    Насколько это срочно?
+                </label>
+                <select id="priority" name="priority">
+                    <option value="low">
+                        ○ Не срочно
+                    </option>
+                    <option value="medium" selected>
+                        ◐ Средняя срочность
+                    </option>
+                    <option value="high">
+                        ● Очень срочно
+                    </option>
+                </select>
+                <label for="due_date">
+                    Запланировать на
+                    <small>
+                        необязательно
+                    </small>
+                </label>
+                <input id="due_date" name="due_date" type="date" min="0001-01-01" max="9999-12-31">
+                <button id="submit" class="primary" type="submit">
+                    ＋ Добавить задачу
+                </button>
+                <button id="cancel" type="button" hidden>
+                    Отменить редактирование
+                </button>
+            </form>
+            <div class="tip">
+                ✧ Не обязательно успеть всё.
+            </div>
+        </section>
+    </div>
+</main>
+</div>
+<template id="task-template">
+<article class="task">
+    <input type="checkbox" class="check">
+    <div class="task-content">
+        <h3>
+    </h3>
+    <p class="description">
+    </p>
+    <div class="meta">
+        <span class="badge">
+        </span>
+        <span class="due">
+        </span>
+    </div>
+</div>
+<div class="actions">
+    <button class="edit" type="button" title="Редактировать">
+        ✎
+    </button>
+    <button class="delete" type="button" title="Удалить">
+        ×
+    </button>
+</div>
+</article>
+</template>
+</body>
+</html>

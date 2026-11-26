@@ -1,0 +1,116 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync} from 'node:fs';
+import {handleAPI} from '../worker/api.mjs';
+
+function database() {
+    const sql = new DatabaseSync(':memory:');
+    sql.exec('PRAGMA foreign_keys=ON');
+    sql.exec(readFileSync(new URL('../drizzle/0000_accounts.sql', import.meta.url), 'utf8'));
+    const db = {prepare(query) {
+        let values = [];
+        return {
+            bind(...args) { values = args; return this; },
+            async first() { return sql.prepare(query).get(...values) || null; },
+            async all() { return {results: sql.prepare(query).all(...values)}; },
+            async run() { return {meta: sql.prepare(query).run(...values)}; },
+        };
+    }, async batch(statements) {
+        sql.exec('BEGIN');
+        try { const results = []; for (const statement of statements) results.push(await statement.run()); sql.exec('COMMIT'); return results; }
+        catch (error) { sql.exec('ROLLBACK'); throw error; }
+    }};
+    return {sql, db};
+}
+
+function client(db, ip = '127.0.0.1') {
+    let cookie = '';
+    return {get cookie() { return cookie; }, set cookie(value) { cookie = value; },
+        async call(path, method = 'GET', data, headers = {}) {
+            const response = await handleAPI(new Request('https://olivia.test' + path, {
+                method, headers: {'Origin': 'https://olivia.test', 'Content-Type': 'application/json', 'Cookie': cookie, 'cf-connecting-ip': ip, ...headers},
+                body: data === undefined ? undefined : JSON.stringify(data),
+            }), {DB: db});
+            if (response.headers.has('set-cookie')) cookie = response.headers.get('set-cookie').split(';')[0];
+            return response;
+        },
+    };
+}
+const credentials = {username: 'alice', password: 'A long secure phrase 123'};
+
+test('registration, sessions, task isolation, persistence, login and logout', async () => {
+    const {db, sql} = database();
+    const alice = client(db), bob = client(db, '127.0.0.2');
+    assert.equal((await alice.call('/api/v1/tasks')).status, 401);
+    const registration = await alice.call('/api/auth/register', 'POST', credentials);
+    assert.equal(registration.status, 201);
+    assert.match(registration.headers.get('set-cookie'), /HttpOnly; Secure; SameSite=Strict/);
+    const user = sql.prepare('SELECT * FROM users').get();
+    assert.notEqual(user.password_hash, credentials.password);
+    assert.match(user.password_hash, /^scrypt:/);
+    assert.equal((await alice.call('/api/auth/register', 'POST', credentials)).status, 409);
+    assert.equal((await bob.call('/api/auth/register', 'POST', {...credentials, username: 'bob'})).status, 201);
+    const task = await (await alice.call('/api/v1/tasks', 'POST', {text: 'Личная задача', priority: 'high'})).json();
+    assert.equal(task.text, 'Личная задача');
+    assert.equal('user_id' in task, false);
+    assert.deepEqual(await (await bob.call('/api/v1/tasks')).json(), []);
+    for (const method of ['GET', 'PATCH', 'DELETE']) {
+        assert.equal((await bob.call('/api/v1/tasks/' + task.num, method, method === 'PATCH' ? {text: 'attack'} : undefined)).status, 404);
+    }
+    assert.equal((await alice.call('/api/v1/tasks/' + task.num, 'PATCH', {completed: true})).status, 200);
+    assert.equal((await (await alice.call('/api/v1/tasks')).json())[0].completed, true);
+    const oldCookie = alice.cookie;
+    assert.equal((await alice.call('/api/auth/logout', 'POST')).status, 200);
+    alice.cookie = oldCookie;
+    assert.equal((await alice.call('/api/auth/me')).status, 401);
+    assert.equal((await alice.call('/api/auth/login', 'POST', {...credentials, password: 'Definitely wrong 123'})).status, 401);
+    assert.equal((await alice.call('/api/auth/login', 'POST', {...credentials, username: 'unknown'})).status, 401);
+    const secondDevice = client(db, '127.0.0.3');
+    assert.equal((await secondDevice.call('/api/auth/login', 'POST', credentials)).status, 200);
+    assert.notEqual(secondDevice.cookie, oldCookie);
+    assert.equal((await (await secondDevice.call('/api/v1/tasks')).json())[0].text, 'Личная задача');
+    sql.prepare('UPDATE sessions SET expires_at = 0 WHERE user_id = ?').run(user.id);
+    assert.equal((await secondDevice.call('/api/auth/me')).status, 401);
+    sql.close();
+});
+
+test('validation rejects malformed credentials before password hashing', async () => {
+    const {db, sql} = database();
+    const c = client(db);
+    for (const data of [null, [], {}, {username: 'ab', password: credentials.password},
+        {username: '<script>', password: credentials.password}, {...credentials, password: 'short'},
+        {...credentials, password: 123}, {...credentials, password: 'a'.repeat(129)},
+        {...credentials, username: 'a'.repeat(33)}, {...credentials, role: 'admin'}]) {
+        assert.equal((await c.call('/api/auth/register', 'POST', data)).status, 422);
+    }
+    assert.equal(sql.prepare('SELECT count(*) AS n FROM users').get().n, 0);
+    sql.close();
+});
+
+test('CSRF, body limits, rate limits, task validation and safe literal text', async () => {
+    const {db, sql} = database();
+    const c = client(db);
+    assert.equal((await c.call('/api/auth/register', 'POST', credentials, {Origin: 'https://evil.test'})).status, 403);
+    assert.equal((await c.call('/api/auth/register', 'POST', credentials, {Origin: ''})).status, 403);
+    assert.equal((await c.call('/api/auth/register', 'POST', credentials, {'Content-Type': 'text/plain'})).status, 415);
+    assert.equal((await c.call('/api/auth/register', 'POST', {text: 'x'.repeat(33000)})).status, 413);
+    assert.equal((await c.call('/api/auth/register', 'POST', credentials)).status, 201);
+    for (const data of [{text: ''}, {text: null}, {text: 1}, {text: 'a'.repeat(201)},
+        {text: 'ok', description: 'a'.repeat(3001)}, {text: 'ok', user_id: 'other'},
+        {text: 'ok', due_date: '2027-02-29'}, {text: 'ok', due_date: 42}, {text: 'ok', priority: 'urgent'}]) {
+        assert.equal((await c.call('/api/v1/tasks', 'POST', data)).status, 422);
+    }
+    const literal = "<script>alert(1)</script>'; DROP TABLE users; --";
+    const task = await (await c.call('/api/v1/tasks', 'POST', {text: literal, due_date: '2028-02-29'})).json();
+    assert.equal(task.text, literal);
+    assert.equal((await c.call('/api/v1/tasks/' + task.num, 'PATCH', {completed: 'true'})).status, 422);
+    assert.equal((await c.call('/api/v1/tasks/' + task.num, 'PATCH', {})).status, 422);
+    assert.equal((await c.call('/api/v1/tasks/' + task.num, 'PATCH', {due_date: null, completed: true})).status, 200);
+    assert.equal((await c.call('/api/v1/tasks/' + task.num, 'DELETE')).status, 204);
+    // Invalid attempts also count toward the IP limit.
+    let blocked = false;
+    for (let i = 0; i < 11; i++) if ((await c.call('/api/auth/register', 'POST', {})).status === 429) blocked = true;
+    assert.equal(blocked, true);
+    sql.close();
+});

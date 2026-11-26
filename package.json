@@ -1,0 +1,8 @@
+{
+  "name": "olivia-planner",
+  "private": true,
+  "type": "module",
+  "scripts": {"build": "node build.mjs", "test": "node --test tests/*.test.mjs"},
+  "dependencies": {"@noble/hashes": "2.0.1"},
+  "devDependencies": {"esbuild": "0.25.12"}
+}

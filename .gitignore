@@ -1,0 +1,6 @@
+node_modules/
+dist/server/
+.sites-runtime/
+.sites-checkout/
+*.sqlite
+*.sqlite-*

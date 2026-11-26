@@ -186,4 +186,47 @@ $('#logout').addEventListener('click', async () => {
   } catch (error) { message(error.message); }
   finally { $('#logout').disabled = false; }
 });
+let deletingAccount = false;
+const deleteDialog = $('#delete-account-dialog');
+$('#delete-account').addEventListener('click', () => {
+  if (busy || $('#logout').disabled) return;
+  $('#delete-account-form').reset();
+  $('#delete-account-message').textContent = '';
+  deleteDialog.showModal();
+});
+$('#delete-account-cancel').addEventListener('click', () => {
+  if (!deletingAccount) deleteDialog.close();
+});
+deleteDialog.addEventListener('cancel', event => {
+  if (deletingAccount) event.preventDefault();
+});
+deleteDialog.addEventListener('close', () => $('#delete-account-form').reset());
+$('#delete-account-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (deletingAccount || busy) return;
+  deletingAccount = true; busy = true;
+  $('#delete-account-confirm').disabled = true;
+  $('#delete-account-cancel').disabled = true;
+  $('#delete-account-message').textContent = 'Удаляем аккаунт…';
+  try {
+    const response = await fetch('/api/auth/account', {
+      method: 'DELETE', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({password: $('#delete-account-password').value, confirm: true}),
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      if (response.status === 401) { deleteDialog.close(); showLogin(); $('#auth-message').textContent = data.detail; return; }
+      throw new Error(data.detail || 'Не удалось удалить аккаунт. Попробуй ещё раз.');
+    }
+    deleteDialog.close(); showLogin(); $('#username').value = '';
+    $('#auth-message').textContent = 'Аккаунт и все его задачи удалены.';
+  } catch (error) {
+    $('#delete-account-message').textContent = error.message || 'Нет связи с сервером. Попробуй ещё раз.';
+  } finally {
+    deletingAccount = false; busy = false;
+    $('#delete-account-confirm').disabled = false;
+    $('#delete-account-cancel').disabled = false;
+    $('#delete-account-password').value = '';
+  }
+});
 initialize();

@@ -135,6 +135,23 @@ export async function handleAPI(request, env) {
         }
         const user = await currentUser(request, db);
         if (url.pathname === '/api/auth/me' && method === 'GET') return json({user: {username: user.username}});
+        if (url.pathname === '/api/auth/account' && method === 'DELETE') {
+            await limit(db, 'delete-account:' + user.id, 5, 900);
+            const data = await body(request);
+            if (Object.keys(data).some(key => !['password', 'confirm'].includes(key))
+                || data.confirm !== true || typeof data.password !== 'string'
+                || !data.password.length || [...data.password].length > 128) {
+                fail(422, 'Введи пароль и подтверди удаление аккаунта.');
+            }
+            const account = await db.prepare('SELECT password_hash FROM users WHERE id = ?').bind(user.id).first();
+            if (!account) fail(401, 'Сессия завершена.');
+            if (!await verifyPassword(data.password, account.password_hash)) fail(403, 'Неверный пароль. Аккаунт не удалён.');
+            // Foreign-key cascades remove this user's tasks and ALL sessions atomically.
+            const result = await db.prepare('DELETE FROM users WHERE id = ? AND password_hash = ?')
+                .bind(user.id, account.password_hash).run();
+            if (!result.meta.changes) fail(401, 'Сессия завершена.');
+            return json({ok: true}, 200, {'Set-Cookie': cookie('', 0)});
+        }
         if (!url.pathname.startsWith('/api/v1/tasks')) fail(404, 'Не найдено.');
         if (method !== 'GET') await limit(db, 'write:' + user.id, 120, 60);
         if (url.pathname === '/api/v1/tasks') {

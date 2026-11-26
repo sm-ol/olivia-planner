@@ -73,6 +73,7 @@
                 <header>
                     <span id="account-name"></span>
                     <button id="logout" type="button">Выйти</button>
+                    <button id="delete-account" class="danger-link" type="button">Удалить аккаунт</button>
                     <time id="today">
                     </time>
                 </header>
@@ -277,5 +278,18 @@
 </div>
 </article>
 </template>
+<dialog id="delete-account-dialog" aria-labelledby="delete-account-title" aria-describedby="delete-account-description">
+    <h2 id="delete-account-title">Удалить аккаунт?</h2>
+    <p id="delete-account-description">Аккаунт и все его задачи будут удалены без возможности восстановления. Вход на других устройствах тоже завершится.</p>
+    <form id="delete-account-form">
+        <label for="delete-account-password">Введи пароль для подтверждения</label>
+        <input id="delete-account-password" name="password" type="password" autocomplete="current-password" required maxlength="128">
+        <p id="delete-account-message" role="status" aria-live="polite"></p>
+        <div class="dialog-actions">
+            <button id="delete-account-cancel" type="button" autofocus>Отмена</button>
+            <button id="delete-account-confirm" class="danger-button" type="submit">Удалить аккаунт и задачи</button>
+        </div>
+    </form>
+</dialog>
 </body>
 </html>

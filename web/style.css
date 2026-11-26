@@ -1,5 +1,61 @@
 @charset "UTF-8";
 
+#delete-account-dialog {
+    width: min(460px, calc(100% - 32px));
+    max-height: calc(100dvh - 40px);
+    overflow-y: auto;
+    border: 1px solid #eacbdb;
+    border-radius: 20px;
+    padding: 28px;
+    background: #fffafc;
+    color: #49323e;
+    box-shadow: 0 20px 70px #49323e30;
+}
+
+#delete-account-dialog::backdrop {
+    background: #49323e80;
+}
+
+#delete-account-description {
+    font-size: 14px;
+    line-height: 1.7;
+}
+
+#delete-account-message {
+    color: #a62d50;
+    font-size: 13px;
+}
+
+.dialog-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    justify-content: flex-end;
+    margin-top: 22px;
+}
+
+button.danger-link {
+    color: #a62d50;
+    background: #fff2f6;
+}
+
+button.danger-button {
+    color: white;
+    background: #a62d50;
+    border-color: #a62d50;
+}
+
+button.danger-button:hover:not(:disabled) {
+    color: white;
+    background: #80203b;
+}
+
+@media (max-width: 650px) {
+    header {
+        flex-wrap: wrap;
+    }
+}
+
 .tasks {
     scroll-margin-top: 20px;
 }

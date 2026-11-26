@@ -39,6 +39,46 @@ function client(db, ip = '127.0.0.1') {
 }
 const credentials = {username: 'alice', password: 'A long secure phrase 123'};
 
+test('account deletion requires password and confirmation, cascades tasks and all sessions, preserves other users', async () => {
+    const {db, sql} = database();
+    const alice = client(db), otherDevice = client(db, '127.0.0.3'), bob = client(db, '127.0.0.2');
+    const deletion = {password: credentials.password, confirm: true};
+    assert.equal((await alice.call('/api/auth/account', 'DELETE', deletion)).status, 401);
+    await alice.call('/api/auth/register', 'POST', credentials);
+    await otherDevice.call('/api/auth/login', 'POST', credentials);
+    await bob.call('/api/auth/register', 'POST', {...credentials, username: 'bob'});
+    const task = await (await alice.call('/api/v1/tasks', 'POST', {text: 'Alice only'})).json();
+    await bob.call('/api/v1/tasks', 'POST', {text: 'Bob stays'});
+    assert.equal((await alice.call('/api/auth/account', 'DELETE', {...deletion, password: 'wrong password'})).status, 403);
+    assert.equal((await alice.call('/api/auth/account', 'DELETE', {password: credentials.password})).status, 422);
+    assert.equal((await alice.call('/api/auth/account', 'DELETE', {...deletion, user_id: 'bob'})).status, 422);
+    assert.equal((await alice.call('/api/auth/account', 'DELETE', deletion, {Origin: 'https://evil.test'})).status, 403);
+    assert.equal((await alice.call('/api/v1/tasks/' + task.num)).status, 200);
+    const originalCookie = alice.cookie;
+    const deleted = await alice.call('/api/auth/account', 'DELETE', deletion);
+    assert.equal(deleted.status, 200);
+    assert.match(deleted.headers.get('set-cookie'), /Max-Age=0/);
+    alice.cookie = originalCookie;
+    assert.equal((await alice.call('/api/auth/me')).status, 401);
+    assert.equal((await otherDevice.call('/api/v1/tasks')).status, 401);
+    assert.equal((await alice.call('/api/auth/login', 'POST', credentials)).status, 401);
+    assert.equal(sql.prepare("SELECT count(*) AS n FROM users WHERE username = 'alice'").get().n, 0);
+    assert.equal(sql.prepare('SELECT count(*) AS n FROM tasks WHERE num = ?').get(task.num).n, 0);
+    assert.equal(sql.prepare('SELECT count(*) AS n FROM sessions').get().n, 1);
+    assert.equal((await (await bob.call('/api/v1/tasks')).json())[0].text, 'Bob stays');
+    sql.close();
+});
+
+test('account deletion attempts are rate limited', async () => {
+    const {db, sql} = database();
+    const c = client(db);
+    await c.call('/api/auth/register', 'POST', credentials);
+    for (let i = 0; i < 5; i++) assert.equal((await c.call('/api/auth/account', 'DELETE', {})).status, 422);
+    assert.equal((await c.call('/api/auth/account', 'DELETE', {password: credentials.password, confirm: true})).status, 429);
+    assert.equal(sql.prepare('SELECT count(*) AS n FROM users').get().n, 1);
+    sql.close();
+});
+
 test('registration, sessions, task isolation, persistence, login and logout', async () => {
     const {db, sql} = database();
     const alice = client(db), bob = client(db, '127.0.0.2');
